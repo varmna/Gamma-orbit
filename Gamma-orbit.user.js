@@ -354,6 +354,19 @@
         _pushing = true;
 
         try {
+            // Check for explicit submit signal from the app
+            var signal = null;
+            try { signal = JSON.parse(localStorage.getItem('orbit_submit_signal') || 'null'); } catch(e) {}
+            if (!signal || !signal.convId || (Date.now() - signal.ts > 10000)) {
+                // No valid signal or signal is stale (>10s old) — do NOT push
+                _pushing = false;
+                return;
+            }
+            // Clear the signal immediately
+            localStorage.removeItem('orbit_submit_signal');
+            var targetConvId = signal.convId;
+            console.log('[ORBIT→SP] Submit signal received for:', targetConvId);
+
             // Wait for IndexedDB to be updated
             await new Promise(function(r) { setTimeout(r, 1500); });
 
@@ -364,18 +377,13 @@
             }
 
             var pushed = getPushed();
-            var newConvs = [];
-
-            // Find conversations that are fully annotated but not yet pushed
-            for (var convId in session.annotations) {
-                if (pushed[convId]) {
-                    console.log('[ORBIT→SP] Skipping ' + convId + ' (already pushed)');
-                    continue;
-                }
-                var convAnns = session.annotations[convId];
-                if (!convAnns || Object.keys(convAnns).length === 0) continue;
-                newConvs.push(convId);
+            if (pushed[targetConvId]) {
+                console.log('[ORBIT→SP] Already pushed:', targetConvId);
+                _pushing = false;
+                return;
             }
+
+            var newConvs = [targetConvId];
 
             if (newConvs.length === 0) {
                 _pushing = false;
@@ -390,6 +398,7 @@
             for (var c = 0; c < newConvs.length; c++) {
                 var cid = newConvs[c];
                 var rows = buildConversationRows(session, cid);
+                var convFail = 0;
 
                 for (var i = 0; i < rows.length; i++) {
                     try {
@@ -398,9 +407,10 @@
                     } catch(e) {
                         console.error('[ORBIT→SP] Failed:', e.message);
                         totalFail++;
+                        convFail++;
                     }
                 }
-                markPushed(cid);
+                if (convFail === 0) { markPushed(cid); } else { console.warn("[ORBIT→SP] Conv " + cid + " NOT marked (" + convFail + " failed)"); }
             }
 
             if (totalFail === 0) {
@@ -417,36 +427,6 @@
     }
 
     // === LOCK SUBMITTED CONVERSATIONS ===
-    function lockSubmittedConversations() {
-        // Poll every 2 seconds to lock the Submit button if conversation was already pushed
-        setInterval(function() {
-            var convIdEl = document.getElementById('conv-id-display');
-            var saveBtn = document.getElementById('save-btn');
-            if (!convIdEl || !saveBtn) return;
-
-            var convId = convIdEl.textContent.replace(' 🔒', '').trim();
-            if (!convId) return;
-
-            var pushed = getPushed();
-            if (pushed[convId]) {
-                // Lock it
-                saveBtn.disabled = true;
-                saveBtn.textContent = '🔒 Already Submitted to SharePoint';
-                saveBtn.style.background = '#9ca3af';
-                saveBtn.style.cursor = 'not-allowed';
-                if (!convIdEl.textContent.includes('🔒')) {
-                    convIdEl.textContent = convId + ' 🔒';
-                }
-            } else {
-                // Unlock it
-                if (saveBtn.textContent.includes('Already Submitted')) {
-                    saveBtn.disabled = false;
-                    saveBtn.style.background = '#10b981';
-                    saveBtn.style.cursor = 'pointer';
-                }
-            }
-        }, 2000);
-    }
 
     // === AUTO-DETECT USERNAME VIA MIDWAY (bypasses CORS) ===
     function detectUsername() {
@@ -578,9 +558,20 @@
         }
     }
 
+    // === PRE-AUTH: Silently load SP in hidden iframe to establish cookies ===
+    function preAuthSharePoint() {
+        var iframe = document.createElement('iframe');
+        iframe.style.cssText = 'width:0;height:0;border:none;position:absolute;left:-9999px';
+        iframe.src = SP_SITE;
+        document.body.appendChild(iframe);
+        // Remove after 10 seconds (cookies should be set by then)
+        setTimeout(function() { iframe.remove(); }, 10000);
+        console.log('[ORBIT→SP] Pre-auth iframe loaded for SP cookie refresh');
+    }
+
     // === INIT ===
+    preAuthSharePoint();
     hookSubmit();
-    lockSubmittedConversations();
     detectUsername();
     initAdminListener();
     console.log('[ORBIT→SP] Auto-push script loaded');
