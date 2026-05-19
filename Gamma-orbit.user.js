@@ -298,21 +298,20 @@
             };
         }
 
-        // 1. Include static bot messages before first customer
+        // Build rows in index order (bot greetings + annotated customer messages)
         conv.forEach(function(m, idx) {
-            if (m.botMessage && (firstCustIdx === -1 || idx < firstCustIdx)) {
+            if (m.botMessage && !m.llmGeneratedUserMessage) {
+                // Standalone bot message (greeting/static)
                 rows.push(makeRow(m, null, idx, null, true));
+            } else if (m.llmGeneratedUserMessage) {
+                // Customer message - only include if fully annotated
+                var msgAnn = ann[idx] || null;
+                if (!msgAnn || !msgAnn._complete) return;
+                var botMsg = findBot(idx);
+                rows.push(makeRow(m, botMsg, idx, msgAnn, false));
             }
         });
 
-        // 2. Include annotated customer messages with their bot responses
-        conv.forEach(function(m, idx) {
-            if (!m.llmGeneratedUserMessage) return;
-            var msgAnn = ann[idx] || null;
-            if (!msgAnn) return;
-            var botMsg = findBot(idx);
-            rows.push(makeRow(m, botMsg, idx, msgAnn, false));
-        });
 
         return rows;
     }
@@ -394,6 +393,7 @@
             var digest = await getDigest();
             var entityType = await getEntityType();
             var totalOk = 0, totalFail = 0;
+            var customerCount = 0;
 
             for (var c = 0; c < newConvs.length; c++) {
                 var cid = newConvs[c];
@@ -404,6 +404,7 @@
                     try {
                         await addListItem(digest, entityType, buildSPItem(rows[i]));
                         totalOk++;
+                        if (rows[i]['Is Bot First'] !== 'Yes') customerCount++;
                     } catch(e) {
                         console.error('[ORBIT→SP] Failed:', e.message);
                         totalFail++;
@@ -412,6 +413,9 @@
                 }
                 if (convFail === 0) { markPushed(cid); } else { console.warn("[ORBIT→SP] Conv " + cid + " NOT marked (" + convFail + " failed)"); }
             }
+
+            // Write push result for app to read
+            localStorage.setItem('orbit_gamma_sp_result', JSON.stringify({ convId: targetConvId, success: totalFail === 0, customerCount: customerCount, ts: Date.now() }));
 
             if (totalFail === 0) {
                 showBanner('✅ ' + totalOk + ' rows pushed to SharePoint!', '#10b981');
