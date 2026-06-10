@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ORBIT Gamma → SharePoint Auto-Push
 // @namespace    http://tampermonkey.net/
-// @version      2.0
+// @version      2.1
 // @description  Auto-pushes annotations to SharePoint when Submit is clicked
 // @match        https://orbit-gamma.beta.harmony.a2z.com/*
 // @grant        GM_xmlhttpRequest
@@ -145,6 +145,7 @@
             llmMetadata: String(rawLlmMeta),
             LlmIntent: String(row.llmIntent || '').substring(0, 255),
             LlmWorkflow: String(row.llmWorkflow || '').substring(0, 255),
+            toolInvocations: String(row.toolInvocations || '').substring(0, 255),
             PrimaryOfflineSubIntent: String(row['llmMetadata.primary_offline_sub_intent'] || '').substring(0, 255),
             IsPillMessage: String(row['messageMetadata.isPillMessage'] || '').substring(0, 255),
             PageSourceUrl: String(row['messageMetadata.pageSourceUrl'] || '').substring(0, 255),
@@ -166,7 +167,9 @@
             IsBotFirst: String(row['Is Bot First'] || '').substring(0, 255),
             AnnotatorLogin: String(row.Login || '').substring(0, 255),
             AnnotationTimestamp: String(row.Timestamp || '').substring(0, 255),
-            CTType: String(row.CT_Type || '').substring(0, 255)
+            CTType: String(row.CT_Type || '').substring(0, 255),
+            tool_invoked_accurate: String(row.tool_invoked_accurate || '').substring(0, 255),
+            expected_tool_invocation: String(row.expected_tool_invocation || '').substring(0, 255)
         };
     }
 
@@ -181,8 +184,8 @@
         if (s.includes('""')) s = s.replace(/""/g, '"');
         // Try JSON parse
         try { return JSON.parse(s); } catch(e) {}
-        // Try after replacing literal \n
-        try { return JSON.parse(s.replace(/\\n/g, '\n').replace(/\\r/g, '')); } catch(e) {}
+        // Try after replacing literal newlines
+        try { return JSON.parse(s.replace(/\n/g, '\\n').replace(/\r/g, '')); } catch(e) {}
         // DynamoDB format
         if (s.trimStart().startsWith('[')) {
             try {
@@ -273,6 +276,7 @@
                 llmMetadata: src.llmMetadata || '',
                 llmIntent: (msgAnn ? msgAnn.llmIntent : '') || (botMsg ? botMsg.llmIntent : m.llmIntent) || '',
                 llmWorkflow: (msgAnn ? msgAnn.llmWorkflow : '') || (botMsg ? botMsg.llmWorkflow : m.llmWorkflow) || '',
+                toolInvocations: (botMsg ? (botMsg.toolInvocations || '') : '') || m.toolInvocations || '',
                 'llmMetadata.primary_offline_sub_intent': posi,
                 'messageMetadata.isPillMessage': isPill,
                 'messageMetadata.pageSourceUrl': pageUrl,
@@ -291,6 +295,8 @@
                 context_switch_accurate: msgAnn ? (msgAnn.context_switch_accurate || '') : '',
                 conversation_context_accurate: msgAnn ? (msgAnn.conversation_context_accurate || '') : '',
                 negative_customer_feedback_classification: msgAnn ? (msgAnn.negative_customer_feedback_classification || '') : '',
+                tool_invoked_accurate: msgAnn ? (msgAnn.tool_invoked_accurate || '') : '',
+                expected_tool_invocation: msgAnn ? (msgAnn.expected_tool_invocation || '') : '',
                 'Is Bot First': isBotFirst ? 'Yes' : 'No',
                 Login: userName,
                 Timestamp: ts,
@@ -447,7 +453,7 @@
                         return;
                     }
                     // Try parsing from page content
-                    var bodyMatch = resp.responseText.match(/\"login\"\s*:\s*\"([a-z0-9]+)\"/i);
+                    var bodyMatch = resp.responseText.match(/"login"\s*:\s*"([a-z0-9]+)"/i);
                     if (!bodyMatch) bodyMatch = resp.responseText.match(/data-login="([a-z0-9]+)"/i);
                     if (!bodyMatch) bodyMatch = resp.responseText.match(/\/users\/([a-z0-9]+)/);
                     if (bodyMatch && bodyMatch[1] && bodyMatch[1] !== 'me') {
